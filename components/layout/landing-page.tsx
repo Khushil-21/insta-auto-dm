@@ -13,6 +13,8 @@ const GITHUB_URL = "https://github.com/ayuuxh2/insta-p8"
 
 export function LandingPage() {
   const [stars, setStars] = useState<number | null>(null)
+  const [loginLoading, setLoginLoading] = useState(false)
+  const [loginError, setLoginError] = useState<string | null>(null)
   const router = useRouter()
 
   useEffect(() => {
@@ -22,10 +24,40 @@ export function LandingPage() {
       .catch(() => {})
   }, [])
 
-  const handleLogin = () => {
-    // Instagram Business Login (Instagram API with Instagram Login). client_id must be the
-    // Instagram app ID from the Instagram product page, not the parent Meta app ID.
-    window.location.href = `https://www.instagram.com/oauth/authorize?enable_fb_login=0&force_authentication=1&client_id=${process.env.NEXT_PUBLIC_INSTAGRAM_APP_ID}&redirect_uri=${process.env.NEXT_PUBLIC_INSTAGRAM_REDIRECT_URI}&response_type=code&scope=instagram_business_basic%2Cinstagram_business_manage_messages%2Cinstagram_business_manage_comments`
+  const handleLogin = async () => {
+    setLoginError(null)
+    const configId = process.env.NEXT_PUBLIC_FACEBOOK_LOGIN_CONFIG_ID
+    const appId = process.env.NEXT_PUBLIC_INSTAGRAM_APP_ID
+    const redirectUri = process.env.NEXT_PUBLIC_INSTAGRAM_REDIRECT_URI
+
+    // If Facebook Login for Business config_id is configured, run Unified Login OAuth
+    if (configId && appId && redirectUri) {
+      window.location.href = `https://www.facebook.com/v24.0/dialog/oauth?client_id=${encodeURIComponent(appId)}&redirect_uri=${encodeURIComponent(redirectUri)}&config_id=${encodeURIComponent(configId)}&response_type=code&override_default_response_type=true`
+      return
+    }
+
+    // Single-account mode: authenticate using the verified token stored in Supabase / .env
+    setLoginLoading(true)
+    try {
+      const res = await fetch("/api/instagram/callback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ direct: true }),
+      })
+      const data = await res.json()
+      if (!res.ok || !data.success) {
+        setLoginError(data.error || "Failed to connect account")
+        return
+      }
+      localStorage.setItem("ig_user_id", data.userId)
+      localStorage.setItem("ig_username", data.username)
+      if (data.profilePic) localStorage.setItem("ig_profile_pic", data.profilePic)
+      router.push("/dashboard")
+    } catch {
+      setLoginError("Network error while connecting account")
+    } finally {
+      setLoginLoading(false)
+    }
   }
 
   const handleTestLogin = () => {
@@ -80,9 +112,10 @@ export function LandingPage() {
           )}
           <button
             onClick={handleLogin}
-            className="font-mono-ui text-xs font-bold bg-white text-black rounded-full px-4 py-1.5 hover:bg-[#ffe14d] transition-colors"
+            disabled={loginLoading}
+            className="font-mono-ui text-xs font-bold bg-white text-black rounded-full px-4 py-1.5 hover:bg-[#ffe14d] transition-colors disabled:opacity-60"
           >
-            Log in
+            {loginLoading ? "Connecting..." : "Log in"}
           </button>
         </div>
       </nav>
@@ -107,30 +140,37 @@ export function LandingPage() {
               Comment-to-DM funnels, keyword triggers, story reactions, AI replies, a live inbox,
               and Reels scheduling. The open-source ManyChat alternative — your data stays in your own Supabase.
             </p>
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                onClick={handleLogin}
-                className="group flex items-center gap-2 bg-[#ffe14d] text-black font-mono-ui text-sm font-bold px-7 py-4 rounded-full hover:scale-[1.03] active:scale-[0.98] transition-transform"
-              >
-                Connect Instagram
-                <ArrowUpRight className="w-4 h-4 group-hover:rotate-45 transition-transform" />
-              </button>
-              {process.env.NODE_ENV === "development" && (
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 <button
-                  onClick={handleTestLogin}
-                  className="group flex items-center gap-2 font-mono-ui text-sm font-bold text-[#ffe14d] border border-[#ffe14d]/25 px-7 py-4 rounded-full hover:bg-[#ffe14d]/10 active:scale-[0.98] transition-all"
+                  onClick={handleLogin}
+                  disabled={loginLoading}
+                  className="group flex items-center gap-2 bg-[#ffe14d] text-black font-mono-ui text-sm font-bold px-7 py-4 rounded-full hover:scale-[1.03] active:scale-[0.98] transition-transform disabled:opacity-60"
                 >
-                  <Terminal className="w-4 h-4" />
-                  Dev Login
+                  {loginLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
+                  {loginLoading ? "Connecting..." : "Connect Instagram"}
+                  {!loginLoading && <ArrowUpRight className="w-4 h-4 group-hover:rotate-45 transition-transform" />}
                 </button>
+                {process.env.NODE_ENV === "development" && (
+                  <button
+                    onClick={handleTestLogin}
+                    className="group flex items-center gap-2 font-mono-ui text-sm font-bold text-[#ffe14d] border border-[#ffe14d]/25 px-7 py-4 rounded-full hover:bg-[#ffe14d]/10 active:scale-[0.98] transition-all"
+                  >
+                    <Terminal className="w-4 h-4" />
+                    Dev Login
+                  </button>
+                )}
+                <a
+                  href={TELEGRAM_URL} target="_blank" rel="noreferrer"
+                  className="flex items-center gap-2 font-mono-ui text-sm text-neutral-300 border border-white/15 px-6 py-4 rounded-full hover:border-[#2AABEE]/60 hover:text-[#2AABEE] transition-colors"
+                >
+                  <Send className="w-4 h-4" />
+                  Telegram support
+                </a>
+              </div>
+              {loginError && (
+                <p className="font-mono-ui text-xs text-red-400">{loginError}</p>
               )}
-              <a
-                href={TELEGRAM_URL} target="_blank" rel="noreferrer"
-                className="flex items-center gap-2 font-mono-ui text-sm text-neutral-300 border border-white/15 px-6 py-4 rounded-full hover:border-[#2AABEE]/60 hover:text-[#2AABEE] transition-colors"
-              >
-                <Send className="w-4 h-4" />
-                Telegram support
-              </a>
             </div>
           </div>
         </section>

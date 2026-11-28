@@ -1,4 +1,4 @@
-const GRAPH = "https://graph.instagram.com/v24.0"
+export const GRAPH = "https://graph.facebook.com/v24.0"
 
 export interface IGButton {
   type: "web_url" | "postback"
@@ -23,6 +23,16 @@ export interface SendResult {
   ok: boolean
   id?: string
   error?: any
+}
+
+export function getIgAccountId(
+  user?: { business_account_id?: string | number | null; page_id?: string | null; id?: string | number | null } | null,
+): string {
+  const id = user?.business_account_id || user?.page_id || user?.id || process.env.INSTAGRAM_ACCOUNT_ID
+  if (!id) {
+    throw new Error("Missing Instagram Account ID: set INSTAGRAM_ACCOUNT_ID or populate business_account_id/page_id in users")
+  }
+  return String(id)
 }
 
 async function post(path: string, token: string, body: any): Promise<SendResult> {
@@ -87,12 +97,20 @@ export function buildFollowGateCard(params: {
   }
 }
 
+function resolveSendPath(accountId?: string | number | null): string | null {
+  const id = accountId || process.env.INSTAGRAM_ACCOUNT_ID
+  return id ? `${id}/messages` : null
+}
+
 export async function sendTextDM(
   token: string,
   recipient: { id?: string; comment_id?: string },
   text: string,
   quickReplies?: QuickReply[],
+  accountId?: string | number | null,
 ): Promise<SendResult> {
+  const path = resolveSendPath(accountId)
+  if (!path) return { ok: false, error: "Missing INSTAGRAM_ACCOUNT_ID" }
   const message: any = { text }
   if (quickReplies?.length) {
     message.quick_replies = quickReplies.slice(0, 13).map((q) => ({
@@ -101,15 +119,18 @@ export async function sendTextDM(
       payload: q.payload,
     }))
   }
-  return post("me/messages", token, { recipient, message })
+  return post(path, token, { recipient, message })
 }
 
 export async function sendCardDM(
   token: string,
   recipient: { id?: string; comment_id?: string },
   card: IGCard,
+  accountId?: string | number | null,
 ): Promise<SendResult> {
-  return post("me/messages", token, { recipient, message: buildCardAttachment(card) })
+  const path = resolveSendPath(accountId)
+  if (!path) return { ok: false, error: "Missing INSTAGRAM_ACCOUNT_ID" }
+  return post(path, token, { recipient, message: buildCardAttachment(card) })
 }
 
 export async function sendMediaDM(
@@ -117,8 +138,11 @@ export async function sendMediaDM(
   recipient: { id?: string; comment_id?: string },
   mediaType: "image" | "video" | "audio",
   url: string,
+  accountId?: string | number | null,
 ): Promise<SendResult> {
-  return post("me/messages", token, {
+  const path = resolveSendPath(accountId)
+  if (!path) return { ok: false, error: "Missing INSTAGRAM_ACCOUNT_ID" }
+  return post(path, token, {
     recipient,
     message: { attachment: { type: mediaType, payload: { url } } },
   })
@@ -128,8 +152,11 @@ export async function sendSenderAction(
   token: string,
   recipientId: string,
   action: "typing_on" | "typing_off" | "mark_seen",
+  accountId?: string | number | null,
 ): Promise<SendResult> {
-  return post("me/messages", token, { recipient: { id: recipientId }, sender_action: action })
+  const path = resolveSendPath(accountId)
+  if (!path) return { ok: false, error: "Missing INSTAGRAM_ACCOUNT_ID" }
+  return post(path, token, { recipient: { id: recipientId }, sender_action: action })
 }
 
 export async function sendMessageReaction(
@@ -137,8 +164,11 @@ export async function sendMessageReaction(
   recipientId: string,
   messageId: string,
   reaction = "love",
+  accountId?: string | number | null,
 ): Promise<SendResult> {
-  return post("me/messages", token, {
+  const path = resolveSendPath(accountId)
+  if (!path) return { ok: false, error: "Missing INSTAGRAM_ACCOUNT_ID" }
+  return post(path, token, {
     recipient: { id: recipientId },
     sender_action: "react",
     payload: { message_id: messageId, reaction },

@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
+import { GRAPH } from "@/lib/instagram-api"
 
 export async function GET(request: NextRequest) {
   const searchParams = request.nextUrl.searchParams
@@ -21,111 +22,173 @@ export async function GET(request: NextRequest) {
   return NextResponse.json({ error: "Invalid callback" }, { status: 400 })
 }
 
+async function fetchIgProfile(accessToken: string, accountId: string) {
+  let username: string | null = null
+  let profilePic: string | null = null
+  try {
+    const res = await fetch(
+      `${GRAPH}/${accountId}?fields=id,username,profile_picture_url&access_token=${encodeURIComponent(accessToken)}`,
+      { signal: AbortSignal.timeout(8000) },
+    )
+    const data = await res.json()
+    if (res.ok && !data.error) {
+      if (data.username) username = data.username
+      if (data.profile_picture_url) profilePic = data.profile_picture_url
+    } else {
+      console.warn("[callback] IG profile fetch warning:", JSON.stringify(data.error || data))
+    }
+  } catch (e) {
+    console.error("[callback] IG profile request failed:", e)
+  }
+  return { username, profilePic }
+}
+
+function buildSessionResponse(
+  username: string,
+  userId: string,
+  profilePic: string | null,
+  maxAge: number,
+) {
+  const response = NextResponse.json({ success: true, username, userId, profilePic })
+  response.cookies.set("insta_session", JSON.stringify({ username, userId }), {
+    path: "/",
+    maxAge,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+  })
+  return response
+}
+
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json()
-    const { code } = body
-    if (!code) return NextResponse.json({ error: "No code" }, { status: 400 })
+    const { code, direct } = body as { code?: string; direct?: boolean }
+    const supabase = await getSupabaseServerClient()
+    const accountId = process.env.INSTAGRAM_ACCOUNT_ID?.trim()
 
-    // 1. Env Vars
-    const clientId = process.env.INSTAGRAM_APP_ID
-    const clientSecret = process.env.INSTAGRAM_APP_SECRET
+    // Direct single-account login: uses stored Supabase row or INSTAGRAM_ACCESS_TOKEN
+    if (direct || !code) {
+      const envToken = process.env.INSTAGRAM_ACCESS_TOKEN?.trim()
+
+      // Look up by INSTAGRAM_ACCOUNT_ID if set, otherwise fall back to the first real account row in Supabase
+      let existingUser: { id: any; username: string; access_token: string } | null = null
+      if (accountId) {
+        const { data } = await supabase
+          .from("users")
+          .select("id, username, access_token")
+          .eq("id", accountId)
+          .single()
+        existingUser = data
+      } else {
+        const { data } = await supabase
+          .from("users")
+          .select("id, username, access_token")
+          .neq("id", "9999999999")
+          .limit(1)
+          .single()
+        existingUser = data
+      }
+
+      const resolvedAccountId = accountId || (existingUser?.id ? String(existingUser.id) : "")
+      const accessToken = envToken || existingUser?.access_token
+
+      if (!resolvedAccountId || !accessToken) {
+        return NextResponse.json(
+          {
+            error: "Instagram account is not configured. Set INSTAGRAM_ACCOUNT_ID and INSTAGRAM_ACCESS_TOKEN in .env/Vercel, or insert your row into public.users in Supabase.",
+          },
+          { status: 404 },
+        )
+      }
+
+      const profile = await fetchIgProfile(accessToken, resolvedAccountId)
+      const username = profile.username || existingUser?.username || `ig_${resolvedAccountId}`
+      const maxAge = 60 * 24 * 60 * 60 // 60 days
+
+      // Sync row if env token is provided or row didn't exist yet
+      if (envToken || !existingUser) {
+        const { error: upsertError } = await supabase.from("users").upsert(
+          {
+            id: resolvedAccountId,
+            username,
+            access_token: accessToken,
+            token_expires_at: new Date(Date.now() + maxAge * 1000).toISOString(),
+            updated_at: new Date().toISOString(),
+            business_account_id: resolvedAccountId,
+            page_id: resolvedAccountId,
+          },
+          { onConflict: "id" },
+        )
+        if (upsertError) throw upsertError
+      }
+
+      return buildSessionResponse(username, resolvedAccountId, profile.profilePic, maxAge)
+    }
+
+    // Facebook Login for Business (Unified Login) OAuth exchange
+    const clientId = process.env.NEXT_PUBLIC_INSTAGRAM_APP_ID || process.env.INSTAGRAM_APP_ID
+    const clientSecret = process.env.META_APP_SECRET || process.env.INSTAGRAM_APP_SECRET
     const redirectUri = process.env.NEXT_PUBLIC_INSTAGRAM_REDIRECT_URI
 
     if (!clientId || !clientSecret || !redirectUri) {
-      throw new Error("Missing Env Vars: Check INSTAGRAM_APP_ID")
+      throw new Error("Missing Env Vars: Check NEXT_PUBLIC_INSTAGRAM_APP_ID, META_APP_SECRET/INSTAGRAM_APP_SECRET, NEXT_PUBLIC_INSTAGRAM_REDIRECT_URI")
+    }
+    if (!accountId) {
+      throw new Error("Missing Env Var: INSTAGRAM_ACCOUNT_ID is required for Unified Login")
     }
 
-    // 2. Exchange Code for Short Token
+    // 1. Exchange Code for Short-Lived User Token via Facebook Graph
     const tokenParams = new URLSearchParams({
       client_id: clientId,
       client_secret: clientSecret,
-      grant_type: "authorization_code",
       redirect_uri: redirectUri,
       code,
     })
-
-    const tokenRes = await fetch("https://api.instagram.com/oauth/access_token", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: tokenParams.toString(),
-    })
-
+    const tokenRes = await fetch(`${GRAPH}/oauth/access_token?${tokenParams.toString()}`)
     const tokenData = await tokenRes.json()
-    if (!tokenRes.ok) {
-      if (tokenData.error_message?.includes("authorization code has been used")) {
-        // Harmless double-fire from React StrictMode or double clicks
-        return NextResponse.json({ error: "Code already used" }, { status: 400 })
-      }
-      console.error("[v0] 🔴 Token Error:", JSON.stringify(tokenData, null, 2))
-      return NextResponse.json({ error: tokenData.error_description || "Token failed" }, { status: 400 })
+
+    if (!tokenRes.ok || tokenData.error) {
+      console.error("[v0] Token Error:", JSON.stringify(tokenData, null, 2))
+      return NextResponse.json(
+        { error: tokenData.error?.message || tokenData.error_description || "Token exchange failed" },
+        { status: 400 },
+      )
     }
 
     const shortToken = tokenData.access_token
-    const loginUserId = tokenData.user_id.toString()
 
-    // 3. Exchange for Long Token (60 Days)
-    const longLivedUrl = `https://graph.instagram.com/access_token?grant_type=ig_exchange_token&client_secret=${clientSecret}&access_token=${shortToken}`
-    const longRes = await fetch(longLivedUrl)
+    // 2. Exchange for Long-Lived Token (60 Days)
+    const longParams = new URLSearchParams({
+      grant_type: "fb_exchange_token",
+      client_id: clientId,
+      client_secret: clientSecret,
+      fb_exchange_token: shortToken,
+    })
+    const longRes = await fetch(`${GRAPH}/oauth/access_token?${longParams.toString()}`)
     const longData = await longRes.json()
     const accessToken = longData.access_token || shortToken
-    const expiresIn = longData.expires_in || 5184000
+    const expiresIn = Number(longData.expires_in) || 5184000
 
-    // 4. Get Username + IG Professional Account ID (webhook-matching ID)
-    // Per Meta docs: /me?fields=user_id returns the IG_ID that matches webhook entry.id
-    // https://developers.facebook.com/docs/instagram-platform/instagram-api-with-instagram-login/get-started
-    let username = `user_${loginUserId}`
-    let businessAccountId = loginUserId // fallback
-    let profilePic: string | null = null
+    // 3. Fetch IG Account profile directly (Unified Login /me returns System User)
+    const profile = await fetchIgProfile(accessToken, accountId)
+    const username = profile.username || `ig_${accountId}`
 
-    try {
-      const meRes = await fetch(
-        `https://graph.instagram.com/v24.0/me?fields=user_id,username,profile_picture_url&access_token=${accessToken}`
-      )
-      const meData = await meRes.json()
-      console.log("[v0] 📋 /me response:", JSON.stringify(meData))
-
-      if (meData.username) username = meData.username
-      if (meData.profile_picture_url) profilePic = meData.profile_picture_url
-      if (meData.user_id) {
-        businessAccountId = meData.user_id.toString()
-        console.log(`[v0] 🎯 Got IG Professional Account ID (user_id): ${businessAccountId}`)
-      } else {
-        console.warn(`[v0] ⚠️ /me did not return user_id, using loginUserId: ${loginUserId}`)
-      }
-    } catch (e) {
-      console.error("[v0] /me request failed:", e)
-    }
-
-    // 6. Save/Update User
-    const supabase = await getSupabaseServerClient()
-
-    const updates: any = {
-      username,
-      access_token: accessToken,
-      token_expires_at: new Date(Date.now() + expiresIn * 1000).toISOString(),
-      updated_at: new Date().toISOString(),
-      business_account_id: businessAccountId,
-      page_id: businessAccountId, // Always keep in sync
-    }
-
-    console.log(`[v0] 💾 Saving user: ${username} | id=${loginUserId} | biz_id=${businessAccountId}`)
-
-    const { error: upsertError } = await supabase
-      .from("users")
-      .upsert({ id: loginUserId, ...updates }, { onConflict: "id" })
-
+    // 4. Save/Update User
+    const { error: upsertError } = await supabase.from("users").upsert(
+      {
+        id: accountId,
+        username,
+        access_token: accessToken,
+        token_expires_at: new Date(Date.now() + expiresIn * 1000).toISOString(),
+        updated_at: new Date().toISOString(),
+        business_account_id: accountId,
+        page_id: accountId,
+      },
+      { onConflict: "id" },
+    )
     if (upsertError) throw upsertError
 
-    const response = NextResponse.json({ success: true, username, userId: loginUserId, profilePic })
-    response.cookies.set("insta_session", JSON.stringify({ username, userId: loginUserId }), {
-      path: "/",
-      maxAge: expiresIn,
-      sameSite: "lax",
-      secure: process.env.NODE_ENV === "production",
-    })
-    return response
-
+    return buildSessionResponse(username, accountId, profile.profilePic, expiresIn)
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 })
   }

@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
+import { GRAPH, getIgAccountId } from "@/lib/instagram-api"
 
 /**
  * POST /api/instagram/send-message
@@ -22,10 +23,10 @@ export async function POST(request: NextRequest) {
 
     const supabase = await getSupabaseServerClient()
 
-    // Get user's access token
+    // Get user's access token & IG Account ID
     const { data: user, error: userError } = await supabase
       .from("users")
-      .select("access_token, username")
+      .select("id, access_token, username, business_account_id, page_id")
       .eq("id", user_id)
       .single()
 
@@ -36,8 +37,9 @@ export async function POST(request: NextRequest) {
 
     console.log("[v0] Sending DM from", user.username, "to", recipient_id)
 
-    // Send message via Instagram API
-    const sendUrl = `https://graph.instagram.com/v24.0/me/messages?access_token=${encodeURIComponent(user.access_token)}`
+    // Send message via Facebook Graph API using explicit IG Account ID
+    const accountId = getIgAccountId(user)
+    const sendUrl = `${GRAPH}/${accountId}/messages?access_token=${encodeURIComponent(user.access_token)}`
 
     const response = await fetch(sendUrl, {
       method: "POST",

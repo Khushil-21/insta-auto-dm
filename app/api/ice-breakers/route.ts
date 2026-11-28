@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
+import { getIgAccountId } from "@/lib/instagram-api"
 
 export async function GET(request: NextRequest) {
     try {
@@ -57,31 +58,22 @@ export async function POST(request: NextRequest) {
         if (insertError) throw insertError
 
         // 2. Sync to Instagram
-        const { data: user } = await supabase.from("users").select("access_token, page_id").eq("id", userId).single()
+        const { data: user } = await supabase
+            .from("users")
+            .select("id, access_token, page_id, business_account_id")
+            .eq("id", userId)
+            .single()
 
-        if (user && user.access_token && user.page_id) {
+        if (user && user.access_token) {
             // Construct IG Payload
             const ice_breakers = inserted.map((ib: any) => ({
                 question: ib.question,
                 payload: `ICE_BREAKER_${ib.id}`
             }))
 
-            // We need to SAVE/MAP this payload to the response? 
-            // Actually, for simple text reply, we can handle the payload in webhook. 
-            // BUT, our current webhook looks for Keywords or Postbacks. 
-            // Let's assume standard behavior: User clicks question -> It sends the question as text? 
-            // No, Ice Breakers send a Postback payload usually. 
-            // IF we want to reply with the `response`, we need to map the payload to the response.
-            // Let's update the DB insert to include payload if possible, or just match by Question Text (easier for now).
-            // IG says: "When a person taps an ice breaker, your webhook receives a messaging_postbacks event."
-
-            // Wait, current DB schema doesn't have payload. 
-            // Let's use the 'question' as the trigger for now or rely on the fact that we just need to set them.
-            // Actually, keeping it simple: We set them on IG. When user clicks, we get a Postback.
-            // We need to know which response to send. 
-
+            const accountId = getIgAccountId(user)
             const response = await fetch(
-                `https://graph.instagram.com/v21.0/me/messenger_profile?access_token=${user.access_token}`,
+                `https://graph.facebook.com/v21.0/${accountId}/messenger_profile?access_token=${encodeURIComponent(user.access_token)}`,
                 {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },

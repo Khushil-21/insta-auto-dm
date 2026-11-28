@@ -431,3 +431,23 @@ $$;
 -- Or run manually in the SQL editor:
 --   DELETE FROM public.unlock_attempts WHERE updated_at < NOW() - INTERVAL '24 hours';
 -- =========================================================================
+
+-- =========================================================================
+-- Manual single-account seed (Unified Login / graph.facebook.com)
+-- Run once after applying schema.sql in Supabase SQL Editor:
+--
+-- INSERT INTO public.users (id, username, access_token, business_account_id, page_id)
+-- VALUES (
+--   <YOUR_IG_ACCOUNT_ID>,
+--   '<YOUR_IG_USERNAME>',
+--   '<YOUR_VERIFIED_TOKEN>',
+--   <YOUR_IG_ACCOUNT_ID>,
+--   '<YOUR_IG_ACCOUNT_ID>'
+-- )
+-- ON CONFLICT (id) DO UPDATE SET
+--   username = EXCLUDED.username,
+--   access_token = EXCLUDED.access_token,
+--   business_account_id = EXCLUDED.business_account_id,
+--   page_id = EXCLUDED.page_id,
+--   updated_at = NOW();
+-- =========================================================================

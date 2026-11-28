@@ -1,5 +1,6 @@
 import { type NextRequest, NextResponse } from "next/server"
 import { getSupabaseServerClient } from "@/lib/supabase-server"
+import { GRAPH, getIgAccountId } from "@/lib/instagram-api"
 
 export async function POST(request: NextRequest) {
     try {
@@ -15,7 +16,7 @@ export async function POST(request: NextRequest) {
         // 1. Get User Access Token
         const { data: user, error: userError } = await supabase
             .from("users")
-            .select("access_token, username, business_account_id")
+            .select("id, access_token, username, business_account_id, page_id")
             .eq("id", userId)
             .single()
 
@@ -32,9 +33,10 @@ export async function POST(request: NextRequest) {
             apiBody.message = { attachment }
         }
 
-        // 3. Send to Instagram
+        // 3. Send to Instagram via Facebook Graph host & explicit IG Account ID
+        const accountId = getIgAccountId(user)
         const res = await fetch(
-            `https://graph.instagram.com/v24.0/me/messages?access_token=${user.access_token}`,
+            `${GRAPH}/${accountId}/messages?access_token=${encodeURIComponent(user.access_token)}`,
             {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
@@ -58,7 +60,7 @@ export async function POST(request: NextRequest) {
             .eq("recipient_id", recipientId)
             .single()
 
-        // If conversation doesn't exist (unlikely if replying, but possible if initiating), create it logic is tricky here 
+        // If conversation doesn't exist (unlikely if replying, but possible if initiating), create it logic is tricky here
         // without knowing username. Assuming it exists for now as this is usually a reply flow.
 
         if (conv) {

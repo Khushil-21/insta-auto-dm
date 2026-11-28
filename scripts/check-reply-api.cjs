@@ -12,6 +12,7 @@ function load(path) {
 }
 
 async function main() {
+  process.env.INSTAGRAM_ACCOUNT_ID = process.env.INSTAGRAM_ACCOUNT_ID || 'test-ig-id'
   const ig = load('lib/instagram-api.ts')
   global.fetch = async (_, options) => {
     assert.ok(options.signal instanceof AbortSignal)
