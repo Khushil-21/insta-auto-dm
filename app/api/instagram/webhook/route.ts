@@ -205,6 +205,20 @@ export async function POST(request: NextRequest) {
     const supabase = await getSupabaseServerClient()
 
     for (const entry of body.entry) {
+      console.log(
+        "[webhook] entry:",
+        JSON.stringify({
+          id: entry.id,
+          changes: entry.changes?.map((c: any) => c.field),
+          messaging: entry.messaging?.map((m: any) => ({
+            hasText: Boolean(m.message?.text),
+            isEcho: Boolean(m.message?.is_echo),
+            isRead: Boolean(m.read),
+            isDelivery: Boolean(m.delivery),
+            hasPostback: Boolean(m.postback),
+          })),
+        }),
+      )
       // Skip pure system events (echo / read / delivery)
       if (entry.messaging) {
         const isSystemEvent = entry.messaging.every(
@@ -281,7 +295,10 @@ export async function POST(request: NextRequest) {
         .eq("user_id", user.id)
         .eq("is_active", true)
 
-      if (!automations?.length) continue
+      if (!automations?.length) {
+        console.log(`[webhook] 0 active automations for user ${user.id}`)
+        continue
+      }
 
       // ============================================================
       //  PART A: COMMENTS
