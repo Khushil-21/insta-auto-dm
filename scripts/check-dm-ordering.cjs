@@ -35,6 +35,7 @@ async function test(matched, profileFails = false) {
       fetchProfile: async () => { await profileGate; if (profileFails) throw Error('profile unavailable'); return { username: 'sender' } },
       sendTextDM: async () => { sent++; return { ok: true } },
       sendSenderAction: async () => ({ ok: true }),
+      getIgAccountId: (u) => String(u?.page_id || u?.business_account_id || u?.id || ''),
     },
     '@/lib/ai-reply': {}, '@/lib/unlock-tracking': { unlockKey: () => 'key' },
   }

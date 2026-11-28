@@ -14,6 +14,7 @@ import {
   verifyIdOwnership,
   sleep,
   buildFollowGateCard,
+  getIgAccountId,
 } from "@/lib/instagram-api"
 import { generateAIReply } from "@/lib/ai-reply"
 import { bumpUnlockAttempt, clearUnlockAttempts, unlockKey } from "@/lib/unlock-tracking"
@@ -267,6 +268,13 @@ export async function POST(request: NextRequest) {
         continue
       }
 
+      const accountId = getIgAccountId(user)
+      // Normalize BIGINT columns that lose precision above Number.MAX_SAFE_INTEGER in JSON.parse
+      if (typeof user.id === "number" && !Number.isSafeInteger(user.id)) {
+        user.id = user.page_id || process.env.INSTAGRAM_ACCOUNT_ID || String(user.id)
+      }
+      user.business_account_id = accountId
+
       const { data: automations } = await supabase
         .from("automations")
         .select("*")
@@ -274,7 +282,6 @@ export async function POST(request: NextRequest) {
         .eq("is_active", true)
 
       if (!automations?.length) continue
-      const accountId = String(user.business_account_id || user.page_id || user.id)
 
       // ============================================================
       //  PART A: COMMENTS

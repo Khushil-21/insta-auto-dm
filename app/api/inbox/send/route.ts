@@ -68,7 +68,7 @@ export async function POST(request: NextRequest) {
                 id: `mid_out_${Date.now()}_${Math.random()}`,
                 conversation_id: conv.id,
                 user_id: userId,
-                sender_id: user.business_account_id,
+                sender_id: accountId,
                 sender_username: user.username,
                 content: message || "[Attachment]",
                 is_from_instagram: false

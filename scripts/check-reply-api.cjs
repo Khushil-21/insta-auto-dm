@@ -31,6 +31,7 @@ async function main() {
   global.fetch = async () => { throw new DOMException('Timed out', 'TimeoutError') }
   assert.equal((await ig.sendTextDM('fake', { id: '123' }, 'hello')).ok, false)
   assert.equal(await ai.generateAIReply('hello', '', [], 'fake'), null)
+  assert.equal(ig.getIgAccountId({ id: 17841434972196228, business_account_id: 17841434972196228, page_id: '17841434972196227' }), '17841434972196227')
   console.log('PASS: send success, HTTP failure, timeout handling, AI reply and timeout signals')
 }
 main().catch(error => { console.error(error); process.exitCode = 1 })

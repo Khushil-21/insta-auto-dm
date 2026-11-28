@@ -28,7 +28,16 @@ export interface SendResult {
 export function getIgAccountId(
   user?: { business_account_id?: string | number | null; page_id?: string | null; id?: string | number | null } | null,
 ): string {
-  const id = user?.business_account_id || user?.page_id || user?.id || process.env.INSTAGRAM_ACCOUNT_ID
+  // Prefer TEXT/string sources (page_id, env) over BIGINT columns, which lose precision above 2^53-1 in JS JSON.parse
+  const safeBiz =
+    typeof user?.business_account_id === "number" && !Number.isSafeInteger(user.business_account_id)
+      ? null
+      : user?.business_account_id
+  const safeId =
+    typeof user?.id === "number" && !Number.isSafeInteger(user.id)
+      ? null
+      : user?.id
+  const id = user?.page_id || process.env.INSTAGRAM_ACCOUNT_ID || safeBiz || safeId || user?.business_account_id || user?.id
   if (!id) {
     throw new Error("Missing Instagram Account ID: set INSTAGRAM_ACCOUNT_ID or populate business_account_id/page_id in users")
   }

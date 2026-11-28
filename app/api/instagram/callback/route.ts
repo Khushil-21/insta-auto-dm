@@ -71,25 +71,29 @@ export async function POST(request: NextRequest) {
       const envToken = process.env.INSTAGRAM_ACCESS_TOKEN?.trim()
 
       // Look up by INSTAGRAM_ACCOUNT_ID if set, otherwise fall back to the first real account row in Supabase
-      let existingUser: { id: any; username: string; access_token: string } | null = null
+      let existingUser: { id: any; username: string; access_token: string; page_id?: string | null } | null = null
       if (accountId) {
         const { data } = await supabase
           .from("users")
-          .select("id, username, access_token")
+          .select("id, username, access_token, page_id")
           .eq("id", accountId)
           .single()
         existingUser = data
       } else {
         const { data } = await supabase
           .from("users")
-          .select("id, username, access_token")
+          .select("id, username, access_token, page_id")
           .neq("id", "9999999999")
           .limit(1)
           .single()
         existingUser = data
       }
 
-      const resolvedAccountId = accountId || (existingUser?.id ? String(existingUser.id) : "")
+      const rawExistingId =
+        typeof existingUser?.id === "number" && !Number.isSafeInteger(existingUser.id)
+          ? existingUser.page_id
+          : existingUser?.id
+      const resolvedAccountId = accountId || (rawExistingId ? String(rawExistingId) : "")
       const accessToken = envToken || existingUser?.access_token
 
       if (!resolvedAccountId || !accessToken) {
